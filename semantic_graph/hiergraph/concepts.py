@@ -46,7 +46,7 @@ def extract_concepts(root: Section, phrase_fn, max_per_section: int = 8,
         sents: dict[str, str] = {}
         for phrase, sentence in phrase_fn(node.body):
             term = _normalize(phrase)
-            if not term:
+            if not term or not sentence or not sentence.strip():
                 continue
             counts[term] += 1
             sents.setdefault(term, sentence)
