@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+.superpowers/
+output/
+*.json
+!semantic_graph/hiergraph/tests/**/*.json
