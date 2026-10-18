@@ -60,9 +60,17 @@ def _split_number(text: str) -> tuple[str | None, str]:
     return None, text
 
 
-def _is_numbered_heading(text: str) -> bool:
-    return bool(NUM_RE.match(text)) and len(text) <= MAX_HEADING_LEN \
-        and not text.rstrip().endswith((".", ",", ";"))
+def _is_numbered_heading(text: str, strict: bool = False) -> bool:
+    """Loose: any short numbered line. Strict (plain body-size lines): the number
+    must be followed by a capitalised word and the line must be short."""
+    if not NUM_RE.match(text) or len(text) > MAX_HEADING_LEN:
+        return False
+    if text.rstrip().endswith((".", ",", ";")):
+        return False
+    if strict:
+        _, rest = _split_number(text)
+        return rest[:1].isupper() and len(rest.split()) <= 8 and len(text) <= 60
+    return True
 
 
 def _attach(root: Section, stack: list[Section], sec: Section) -> None:
@@ -140,17 +148,24 @@ def _from_fonts(lines: list[_Line], title: str) -> Section | None:
             root_title = lines[top[0]].text
             big = big[1:]
     tier = {s: k + 1 for k, s in enumerate(big)}
+    # One depth scheme: larger-than-body font tiers take depth 1..len(big);
+    # body-size headings (numbered or bold) nest below them at
+    # len(big) + numbering level (bold unnumbered = level 1).
+    offset = len(big)
 
     heads: dict[int, tuple[int, str | None, str]] = {}
     for i, ln in enumerate(lines):
         if i in skip or len(ln.text) > MAX_HEADING_LEN:
             continue
-        numbered = _is_numbered_heading(ln.text)
-        if numbered:
-            num, rest = _split_number(ln.text)
-            heads[i] = (num.count(".") + 1, num, rest)
-        elif ln.size in tier:
-            heads[i] = (tier[ln.size], None, ln.text)
+        larger = ln.size in tier
+        numbered = _is_numbered_heading(ln.text, strict=not (larger or ln.bold))
+        num, rest = _split_number(ln.text) if numbered else (None, ln.text)
+        if larger:
+            heads[i] = (tier[ln.size], num, rest)
+        elif numbered:
+            heads[i] = (offset + num.count(".") + 1, num, rest)
+        elif ln.bold and ln.size == body_size and not ln.text.rstrip().endswith((".", ",", ";")):
+            heads[i] = (offset + 1, None, ln.text)
     if not heads:
         return None
     return _build(lines, heads, root_title, skip)
