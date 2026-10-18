@@ -113,9 +113,11 @@ def _join_numbers(lines: list[_Line]) -> list[_Line]:
     while i < len(lines):
         ln = lines[i]
         nxt = lines[i + 1] if i + 1 < len(lines) else None
-        if (BARE_NUM_RE.match(ln.text) and nxt is not None and nxt.page == ln.page
-                and len(nxt.text) <= MAX_HEADING_LEN
+        if (SMALL_NUM_RE.match(ln.text) and nxt is not None and nxt.page == ln.page
+                and len(nxt.text.split()) <= 8
                 and not nxt.text.rstrip().endswith((".", ",", ";", ":"))
+                and not nxt.text[:1].islower()
+                and not _prose_like(nxt.text)
                 and not BARE_NUM_RE.match(nxt.text)):
             out.append(_Line(f"{ln.text.rstrip('.')} {nxt.text}", max(ln.size, nxt.size),
                              ln.bold or nxt.bold, ln.page, italic=False, joined=True,
@@ -127,11 +129,36 @@ def _join_numbers(lines: list[_Line]) -> list[_Line]:
     return out
 
 
+EXAMPLE_NUM_RE = re.compile(r"^\(?\d+[a-z]?\)?\.?$")
+CITATION_RE = re.compile(r"\([A-Z][^()]*\(?\d{4}[a-z]?\)?[^()]*\)|\(\d{4}[a-z]?\)")
+LIST_MARKER_RE = re.compile(r"^[a-z]\.")
+SMALL_NUM_RE = re.compile(r"^\d(?:\.\d+){0,2}\.?$")
+
+
+def _prose_like(text: str) -> bool:
+    """Running-prose fragments and example numbers are never headings."""
+    t = text.strip()
+    if EXAMPLE_NUM_RE.match(t) and not BARE_NUM_RE.match(t):
+        return True
+    if re.match(r"^\(\d+[a-z]?\)", t):
+        return True
+    body = t.rstrip(".,;:")
+    return bool(re.search(r"[,;:]", body) or CITATION_RE.search(t))
+
+
 def _is_italic_heading(ln: _Line) -> bool:
     t = ln.text.strip()
-    return (ln.italic and 0 < len(t.split()) <= 8 and len(t) <= 80
-            and not t.endswith((".", ",", ";", ":")) and not t[:1].islower()
-            and not BARE_NUM_RE.match(t))
+    if not (ln.italic and 0 < len(t.split()) <= 8 and len(t) <= 80):
+        return False
+    if t.endswith((".", ",", ";", ":")) or LIST_MARKER_RE.match(t):
+        return False
+    if not ("A" <= t[:1] <= "Z") or not t.isascii():
+        return False  # object-language forms: non-ASCII / IPA / lowercase start
+    if re.search(r"[/=\d]", t) or t.count("-") >= 2:
+        return False  # glossing punctuation
+    if re.search(r"-[A-Za-z]{1,2}(?:\s|$)", t):
+        return False  # hyphenated affix chain such as "Ketab-i"
+    return not BARE_NUM_RE.match(t)
 
 
 def _attach(root: Section, stack: list[Section], sec: Section) -> None:
@@ -223,6 +250,8 @@ def _from_fonts(lines: list[_Line], title: str) -> Section | None:
     heads: dict[int, tuple[int, str | None, str]] = {}
     for i, ln in enumerate(lines):
         if i in skip or len(ln.text) > MAX_HEADING_LEN:
+            continue
+        if _prose_like(ln.text):
             continue
         if ln.size < body_size:  # footnotes / small print are never headings
             continue

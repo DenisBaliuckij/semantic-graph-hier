@@ -144,3 +144,50 @@ def test_bare_number_joined_with_title(tmp_path):
     c = root.children[0]
     assert c.number == "3" and c.title == "Constraints on the function of np rel"
     assert not c.title.isdigit()
+
+
+def test_example_number_line_not_heading(tmp_path):
+    pdf = make_pdf(tmp_path/"n.pdf", [
+        ("1 Types", 10, True), (BODY, 10, False),
+        ("(14)", 10, True), ("(6b)", 10, False), (BODY, 10, False),
+    ])
+    root = extract_sections(str(pdf))
+    assert [c.title for c in root.children] == ["Types"]
+    assert root.children[0].children == []
+
+
+def test_italic_gloss_rejected_but_english_runin_kept(tmp_path):
+    pdf = make_pdf(tmp_path/"o.pdf", [
+        ("1 Types", 10, True), (BODY, 10, False),
+        ("Embedded rcs", 10, False, True), (BODY, 10, False),
+        ("b. ra \u0294it-i \u0294et ha-yeled", 10, False, True),
+        ("Ketab-i", 10, False, True),
+        ("Ra \u0294it", 10, False, True),
+        (BODY, 10, False),
+    ])
+    root = extract_sections(str(pdf))
+    kids = root.children[0].children
+    assert [k.title for k in kids] == ["Embedded rcs"]
+
+
+def test_prose_with_internal_comma_not_heading(tmp_path):
+    pdf = make_pdf(tmp_path/"p.pdf", [
+        ("1 Types", 10, True), (BODY, 10, False),
+        ("However, the clause is long", 10, True),
+        ("As shown by Keenan (Keenan 1978) here", 10, True),
+        (BODY, 10, False),
+    ])
+    root = extract_sections(str(pdf))
+    assert [c.title for c in root.children] == ["Types"]
+    assert root.children[0].children == []
+
+
+def test_number_join_not_applied_to_example_prose(tmp_path):
+    pdf = make_pdf(tmp_path/"q.pdf", [
+        ("1 Types", 10, True), (BODY, 10, False),
+        ("6", 10, False), ("the bracketed np is the head of the relative clause", 10, False),
+        ("In (6b) the bracketed np is the head.", 10, False),
+    ])
+    root = extract_sections(str(pdf))
+    assert [c.title for c in root.children] == ["Types"]
+    assert root.children[0].children == []
