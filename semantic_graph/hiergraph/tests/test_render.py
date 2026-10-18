@@ -63,4 +63,4 @@ def test_script_breakout_is_neutralised():
     assert html.count("</script>") == 2
     assert "<b>" not in html
     blob = html.split('class="graph-data">')[1].split("</script>")[0]
-    assert "</script>" not in blob and "\u003c" in blob
+    assert "</script>" not in blob and r"\u003c" in blob
