@@ -1,5 +1,5 @@
 from hiergraph.sections import extract_sections
-from hiergraph.tests.fixtures import make_pdf
+from hiergraph.tests.fixtures import make_pdf, make_pdf_pages
 
 
 def test_font_tiers_build_nested_tree(tmp_path):
@@ -87,3 +87,60 @@ def test_unstructured_pdf_degrades_to_single_root(tmp_path):
     pdf = make_pdf(tmp_path/"c.pdf", [("one two three four five.", 10, False)])
     root = extract_sections(str(pdf))
     assert root.children == [] and root.body
+
+
+BODY = "This is a fairly long body sentence about relative clauses and movement."
+
+
+def test_italic_flag_is_emitted(tmp_path):
+    import fitz
+    pdf = make_pdf(tmp_path/"i.pdf", [("Embedded rcs", 10, False, True)])
+    span = fitz.open(str(pdf))[0].get_text("dict")["blocks"][0]["lines"][0]["spans"][0]
+    assert span["flags"] & 2
+
+
+def test_italic_runin_heading_nests_under_numbered(tmp_path):
+    pdf = make_pdf(tmp_path/"j.pdf", [
+        ("1 Types", 10, True), (BODY, 10, False),
+        ("Embedded rcs", 10, False, True), (BODY, 10, False),
+        ("External rcs", 10, False, True), (BODY, 10, False),
+        ("2 Constraints", 10, True), (BODY, 10, False),
+    ])
+    root = extract_sections(str(pdf))
+    assert [c.title for c in root.children] == ["Types", "Constraints"]
+    kids = root.children[0].children
+    assert [k.title for k in kids] == ["Embedded rcs", "External rcs"]
+    assert kids[0].depth == 2 and "movement" in kids[0].body
+
+
+def test_small_font_numbered_sentence_not_heading(tmp_path):
+    pdf = make_pdf(tmp_path/"k.pdf", [
+        ("1 Types", 10, True), (BODY, 10, False), (BODY, 10, False),
+        ("7 As discussed by Basilico (1996), and below.", 8, False),
+        ("7 As discussed by Basilico", 8, False),
+    ])
+    root = extract_sections(str(pdf))
+    assert [c.title for c in root.children] == ["Types"]
+    assert root.children[0].children == []
+
+
+def test_repeated_furniture_dropped(tmp_path):
+    pages = [[("206 relative clauses", 10, False), ("1 Types" if i == 0 else "More", 10, True),
+              (BODY, 10, False)] for i in range(3)]
+    pdf = make_pdf_pages(tmp_path/"l.pdf", pages)
+    root = extract_sections(str(pdf))
+    flat = root.body + " ".join(c.title + c.body for c in root.children)
+    assert "206" not in flat
+    assert flat.replace("about relative clauses", "").count("relative clauses") == 0
+
+
+def test_bare_number_joined_with_title(tmp_path):
+    pdf = make_pdf(tmp_path/"m.pdf", [
+        ("3", 10, True), ("Constraints on the function of np rel", 10, True),
+        (BODY, 10, False),
+    ])
+    root = extract_sections(str(pdf))
+    assert len(root.children) == 1
+    c = root.children[0]
+    assert c.number == "3" and c.title == "Constraints on the function of np rel"
+    assert not c.title.isdigit()

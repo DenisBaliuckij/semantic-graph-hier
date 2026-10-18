@@ -4,22 +4,41 @@ from pathlib import Path
 import fitz
 
 
-def make_pdf(path, blocks):
-    """Render blocks [(text, fontsize, bold)] top-to-bottom into a PDF."""
+def _font(bold, italic):
+    return {(False, False): "helv", (True, False): "hebo",
+            (False, True): "heit", (True, True): "hebi"}[(bool(bold), bool(italic))]
+
+
+def make_pdf_pages(path, pages):
+    """pages: list of block lists; block = (text, fontsize, bold[, italic])."""
     doc = fitz.open()
-    page = doc.new_page()
-    y = 60
-    for text, size, bold in blocks:
-        if y > 780:
-            page = doc.new_page()
-            y = 60
-        page.insert_text((50, y), text, fontsize=size,
-                         fontname="hebo" if bold else "helv")
-        y += size * 1.8
+    for blocks in pages:
+        page = doc.new_page()
+        y = 60
+        for b in blocks:
+            text, size, bold = b[:3]
+            italic = b[3] if len(b) > 3 else False
+            page.insert_text((50, y), text, fontsize=size,
+                             fontname=_font(bold, italic))
+            y += size * 1.8
     path = Path(path)
     doc.save(str(path))
     doc.close()
     return path
+
+
+def make_pdf(path, blocks):
+    """Render blocks [(text, fontsize, bold[, italic])] top-to-bottom, one page
+    (overflow continues on further pages)."""
+    pages, cur, y = [], [], 60
+    for b in blocks:
+        if y > 780:
+            pages.append(cur)
+            cur, y = [], 60
+        cur.append(b)
+        y += b[1] * 1.8
+    pages.append(cur)
+    return make_pdf_pages(path, pages)
 
 
 class FakeEmbedder:

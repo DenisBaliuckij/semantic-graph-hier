@@ -31,6 +31,10 @@ class _Line:
     size: float
     bold: bool
     page: int
+    italic: bool = False
+    joined: bool = False
+    y0: float = 0.0
+    page_h: float = 842.0
 
 
 def _lines(doc) -> list[_Line]:
@@ -45,7 +49,14 @@ def _lines(doc) -> list[_Line]:
                 big = max(spans, key=lambda s: s["size"])
                 bold = bool(big["flags"] & 16) or "bold" in big["font"].lower() \
                     or big["font"].lower().endswith(("-bo", "hebo"))
-                out.append(_Line(text, round(big["size"] * 2) / 2, bold, pno))
+                tot = sum(len(s["text"].strip()) for s in spans) or 1
+                it = sum(len(s["text"].strip()) for s in spans
+                         if s["flags"] & 2 or "italic" in s["font"].lower()
+                         or "oblique" in s["font"].lower()
+                         or s["font"].lower().endswith(("-it", "heit", "tiit")))
+                out.append(_Line(text, round(big["size"] * 2) / 2, bold, pno,
+                                 italic=it / tot >= 0.6, y0=line["bbox"][1],
+                                 page_h=page.rect.height))
     return out
 
 
@@ -73,6 +84,56 @@ def _is_numbered_heading(text: str, strict: bool = False) -> bool:
     return True
 
 
+BARE_NUM_RE = re.compile(r"^\d+(?:\.\d+)*\.?$")
+
+
+def _drop_furniture(lines: list[_Line]) -> list[_Line]:
+    """Drop running headers/footers (same text, digits ignored, on >=3 pages)
+    and bare page numbers in the top/bottom page margin."""
+    pages: dict[str, set[int]] = {}
+    for ln in lines:
+        key = _norm(re.sub(r"\d+", " ", ln.text))
+        if key:
+            pages.setdefault(key, set()).add(ln.page)
+    out = []
+    for ln in lines:
+        key = _norm(re.sub(r"\d+", " ", ln.text))
+        if key and len(pages[key]) >= 3:
+            continue
+        if BARE_NUM_RE.match(ln.text) and (ln.y0 < 0.05 * ln.page_h or ln.y0 > 0.93 * ln.page_h):
+            continue
+        out.append(ln)
+    return out
+
+
+def _join_numbers(lines: list[_Line]) -> list[_Line]:
+    """Merge a bare section number with the title line that follows it."""
+    out: list[_Line] = []
+    i = 0
+    while i < len(lines):
+        ln = lines[i]
+        nxt = lines[i + 1] if i + 1 < len(lines) else None
+        if (BARE_NUM_RE.match(ln.text) and nxt is not None and nxt.page == ln.page
+                and len(nxt.text) <= MAX_HEADING_LEN
+                and not nxt.text.rstrip().endswith((".", ",", ";", ":"))
+                and not BARE_NUM_RE.match(nxt.text)):
+            out.append(_Line(f"{ln.text.rstrip('.')} {nxt.text}", max(ln.size, nxt.size),
+                             ln.bold or nxt.bold, ln.page, italic=False, joined=True,
+                             y0=ln.y0, page_h=ln.page_h))
+            i += 2
+        else:
+            out.append(ln)
+            i += 1
+    return out
+
+
+def _is_italic_heading(ln: _Line) -> bool:
+    t = ln.text.strip()
+    return (ln.italic and 0 < len(t.split()) <= 8 and len(t) <= 80
+            and not t.endswith((".", ",", ";", ":")) and not t[:1].islower()
+            and not BARE_NUM_RE.match(t))
+
+
 def _attach(root: Section, stack: list[Section], sec: Section) -> None:
     while len(stack) > 1 and stack[-1].depth >= sec.depth:
         stack.pop()
@@ -89,6 +150,7 @@ def _build(lines: list[_Line], heads: dict[int, tuple[int, str | None, str]],
     """heads: line index -> (depth, number, title)."""
     root = Section(root_title, 0, None, "")
     stack = [root]
+    last_struct = root
     buf: list[str] = []
 
     def flush():
@@ -101,7 +163,12 @@ def _build(lines: list[_Line], heads: dict[int, tuple[int, str | None, str]],
         if i in heads:
             flush()
             d, num, title = heads[i]
-            _attach(root, stack, Section(title, d, num, ""))
+            if d < 0:  # italic run-in: one level below the last structural heading
+                sec = Section(title, last_struct.depth + 1, num, "")
+            else:
+                sec = Section(title, d, num, "")
+                last_struct = sec
+            _attach(root, stack, sec)
         else:
             buf.append(ln.text)
     flush()
@@ -157,8 +224,11 @@ def _from_fonts(lines: list[_Line], title: str) -> Section | None:
     for i, ln in enumerate(lines):
         if i in skip or len(ln.text) > MAX_HEADING_LEN:
             continue
+        if ln.size < body_size:  # footnotes / small print are never headings
+            continue
         larger = ln.size in tier
-        numbered = _is_numbered_heading(ln.text, strict=not (larger or ln.bold))
+        numbered = _is_numbered_heading(
+            ln.text, strict=not (larger or ln.bold or ln.joined))
         num, rest = _split_number(ln.text) if numbered else (None, ln.text)
         if larger:
             heads[i] = (tier[ln.size], num, rest)
@@ -166,6 +236,8 @@ def _from_fonts(lines: list[_Line], title: str) -> Section | None:
             heads[i] = (offset + num.count(".") + 1, num, rest)
         elif ln.bold and ln.size == body_size and not ln.text.rstrip().endswith((".", ",", ";")):
             heads[i] = (offset + 1, None, ln.text)
+        elif _is_italic_heading(ln):
+            heads[i] = (-1, None, ln.text.strip())
     if not heads:
         return None
     return _build(lines, heads, root_title, skip)
@@ -174,7 +246,7 @@ def _from_fonts(lines: list[_Line], title: str) -> Section | None:
 def extract_sections(pdf_path: str) -> Section:
     doc = fitz.open(pdf_path)
     try:
-        lines = _lines(doc)
+        lines = _join_numbers(_drop_furniture(_lines(doc)))
         meta_title = (doc.metadata or {}).get("title") or ""
         fallback_title = meta_title.strip() or (lines[0].text if lines else Path(pdf_path).stem)
         toc = doc.get_toc()
