@@ -20,3 +20,18 @@ def make_pdf(path, blocks):
     doc.save(str(path))
     doc.close()
     return path
+
+
+class FakeEmbedder:
+    """Deterministic embedder: known text -> fixed vector, unknown -> zeros."""
+
+    def __init__(self, table):
+        import numpy as np
+        self._np = np
+        self.table = {k: list(v) for k, v in table.items()}
+        self.dim = len(next(iter(self.table.values()))) if self.table else 0
+
+    def encode(self, texts):
+        np = self._np
+        rows = [self.table.get(t, [0.0] * self.dim) for t in texts]
+        return np.array(rows, dtype=np.float64).reshape(len(texts), self.dim)
