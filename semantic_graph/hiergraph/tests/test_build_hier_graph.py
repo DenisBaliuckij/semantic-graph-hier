@@ -59,3 +59,81 @@ def test_ids_stable_and_meta():
     assert [n["id"] for n in g1["nodes"]] == [n["id"] for n in g2["nodes"]]
     assert g1["meta"]["mode"] == "strict"
     assert g1["meta"]["num_concepts"] == 2 and g1["meta"]["num_headings"] == 3
+
+
+def test_duplicate_sibling_headings_get_distinct_ids_and_edges():
+    root = Section("RC", 0, None, "", [Section("Examples", 1, None, "", []),
+                                        Section("Examples", 1, None, "", [])])
+    g = build_graph(root, [], EMB, mode="strict")
+    assert len({n["id"] for n in g["nodes"]}) == 3
+    assert len(set(g["tree_edges"])) == len(g["tree_edges"]) == 2
+    assert len({c for _, c in g["tree_edges"]}) == 2
+
+
+def test_seeded_ids_unique():
+    g = build_graph(ROOT, CONCEPTS + UNATTACHABLE_CONCEPTS, EMB, mode="seeded")
+    ids = [n["id"] for n in g["nodes"]]
+    assert len(ids) == len(set(ids))
+
+
+def test_id_pinned_to_sha1():
+    import hashlib
+    g = build_graph(ROOT, CONCEPTS, EMB, mode="strict")
+    ids = {n["id"] for n in g["nodes"]}
+    assert "h_" + hashlib.sha1("RC\x1fposition".encode()).hexdigest()[:12] in ids
+    assert "c_" + hashlib.sha1(
+        "RC\x1fposition\x1fembedded".encode()).hexdigest()[:12] in ids
+
+
+def test_seeded_mixed_case_places_each_concept():
+    g = build_graph(ROOT, CONCEPTS + UNATTACHABLE_CONCEPTS, EMB, mode="seeded")
+    kind = {n["label"]: n["kind"] for n in g["nodes"]}
+    assert kind["embedded"] == "concept" and kind["tense"] == "concept"
+    assert kind["zebra"] == "grown" and kind["stripe"] == "grown"
+    parent = {n["label"]: n["parent"] for n in g["nodes"]}
+    lab = {n["id"]: n["label"] for n in g["nodes"]}
+    assert lab[parent["embedded"]] == "position"
+    assert lab[parent["tense"]] == "finiteness"
+
+
+def test_seeded_split_uses_same_scoring_as_strict():
+    from ..attach import score_attachments
+    sc = score_attachments(ROOT, UNATTACHABLE_CONCEPTS, EMB)
+    assert all(s < 0.15 for _, s in sc.values())
+    s = build_graph(ROOT, UNATTACHABLE_CONCEPTS, EMB, mode="strict")
+    assert {n["kind"] for n in s["nodes"]} == {"heading", "concept"}
+    d = build_graph(ROOT, UNATTACHABLE_CONCEPTS, EMB, mode="seeded")
+    assert {n["kind"] for n in d["nodes"]} == {"heading", "grown"}
+
+
+def test_no_second_encode_pass_in_seeded():
+    class Counting(FakeEmbedder):
+        calls = 0
+
+        def encode(self, texts):
+            Counting.calls += 1
+            return super().encode(texts)
+    e = Counting(EMB.table)
+    build_graph(ROOT, CONCEPTS, e, mode="strict")
+    strict_calls = Counting.calls
+    Counting.calls = 0
+    build_graph(ROOT, CONCEPTS, e, mode="seeded")
+    assert Counting.calls == strict_calls
+
+
+def test_cross_edges_map_to_real_nodes():
+    a = Concept("alpha", "sa", ("RC", "position"), 1.0)
+    b = Concept("beta", "sb", ("RC", "finiteness"), 1.0)
+    emb = FakeEmbedder({heading_text(POS): [1, 0], heading_text(FIN): [0, 1],
+                        concept_text(a): [1, 1], concept_text(b): [1, 1.1]})
+    g = build_graph(ROOT, [a, b], emb, mode="strict")
+    ids = {n["id"] for n in g["nodes"]}
+    assert g["cross_edges"]
+    assert all(x in ids and y in ids and w > 0 for x, y, w in g["cross_edges"])
+
+
+def test_meta_model():
+    class Named(FakeEmbedder):
+        model_name = "fake-model"
+    assert build_graph(ROOT, [], Named(EMB.table), "strict")["meta"]["model"] == "fake-model"
+    assert build_graph(ROOT, [], EMB, "strict")["meta"]["model"] is None

@@ -28,18 +28,19 @@ def heading_text(section: Section) -> str:
     return f"{section.title}: {first}" if first else section.title
 
 
-def _headings(node: Section, path: tuple[str, ...] = ()):
+def headings(node: Section, path: tuple[str, ...] = ()):
     path = path + (node.title,)
     yield path, node
     for child in node.children:
-        yield from _headings(child, path)
+        yield from headings(child, path)
 
 
-def attach_concepts(root: Section, concepts: list[Concept], embedder: Embedder,
-                    drop_if_heading: bool = True) -> dict[str, tuple[str, ...]]:
-    """Map concept term -> path of the most similar heading (root excluded
-    unless it is the only heading)."""
-    allh = list(_headings(root))
+def score_attachments(root: Section, concepts: list[Concept], embedder: Embedder,
+                      drop_if_heading: bool = True
+                      ) -> dict[str, tuple[tuple[str, ...], float]]:
+    """Map concept term -> (path of the most similar heading, its cosine).
+    Root is excluded unless it is the only heading. Single embedding pass."""
+    allh = list(headings(root))
     cands = allh[1:] or allh
     titles = {normalize_term(n.title) for _, n in allh} - {""}
     kept = [c for c in concepts
@@ -48,8 +49,17 @@ def attach_concepts(root: Section, concepts: list[Concept], embedder: Embedder,
         return {}
     h_emb = embedder.encode([heading_text(n) for _, n in cands])
     c_emb = embedder.encode([concept_text(c) for c in kept])
-    best = cosine(c_emb, h_emb).argmax(axis=1)
-    return {c.term: cands[int(i)][0] for c, i in zip(kept, best)}
+    sim = cosine(c_emb, h_emb)
+    best = sim.argmax(axis=1)
+    return {c.term: (cands[int(i)][0], float(sim[k, int(i)]))
+            for k, (c, i) in enumerate(zip(kept, best))}
+
+
+def attach_concepts(root: Section, concepts: list[Concept], embedder: Embedder,
+                    drop_if_heading: bool = True) -> dict[str, tuple[str, ...]]:
+    """Map concept term -> path of the most similar heading."""
+    return {t: p for t, (p, _) in
+            score_attachments(root, concepts, embedder, drop_if_heading).items()}
 
 
 def cross_links(concepts: list[Concept], embedder: Embedder,

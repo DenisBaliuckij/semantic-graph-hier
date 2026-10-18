@@ -3,10 +3,9 @@ from __future__ import annotations
 
 import hashlib
 
-from .attach import (attach_concepts, concept_text, cross_links, grow_branches,
-                     heading_text, _headings)
+from .attach import cross_links, grow_branches, headings, score_attachments
 from .concepts import Concept
-from .embedding import Embedder, cosine
+from .embedding import Embedder
 from .sections import Section
 
 
@@ -24,35 +23,47 @@ def build_graph(root: Section, concepts: list[Concept], embedder: Embedder,
         raise ValueError(f"mode must be 'strict' or 'seeded', got {mode!r}")
     nodes: list[dict] = []
     tree_edges: list[tuple[str, str]] = []
+    seen_ids: set[str] = set()
 
-    allh = list(_headings(root))
-    for path, sec in allh:
-        nodes.append({"id": _heading_id(path), "label": sec.title,
-                      "full": " > ".join(path), "kind": "heading",
-                      "parent": _heading_id(path[:-1]) if len(path) > 1 else None,
+    def uniq(base: str) -> str:
+        nid, n = base, 1
+        while nid in seen_ids:
+            n += 1
+            nid = f"{base}~{n}"
+        seen_ids.add(nid)
+        return nid
+
+    path_id: dict[tuple[str, ...], str] = {}  # first heading id per path
+
+    def walk(sec: Section, path: tuple[str, ...], parent_id):
+        path = path + (sec.title,)
+        hid = uniq(_heading_id(path))
+        path_id.setdefault(path, hid)
+        nodes.append({"id": hid, "label": sec.title, "full": " > ".join(path),
+                      "kind": "heading", "parent": parent_id,
                       "depth": len(path) - 1, "sentence": ""})
-        if len(path) > 1:
-            tree_edges.append((_heading_id(path[:-1]), _heading_id(path)))
-    root_id = _heading_id(allh[0][0])
+        if parent_id is not None:
+            tree_edges.append((parent_id, hid))
+        for ch in sec.children:
+            walk(ch, path, hid)
+        return hid
+
+    root_id = walk(root, (), None)
+    num_headings = len(list(headings(root)))
 
     by_term: dict[str, Concept] = {}
     for c in concepts:
         by_term.setdefault(c.term, c)
-    placement = attach_concepts(root, list(by_term.values()), embedder)
+    # single embedding pass shared by placement and the seeded split
+    scored = score_attachments(root, list(by_term.values()), embedder)
 
-    # similarity floor: split attached vs unattached (seeded only)
+    placement: dict[str, tuple[str, ...]] = {}
     unattached: list[Concept] = []
-    if mode == "seeded" and placement:
-        cands = allh[1:] or allh
-        terms = list(placement)
-        h_emb = embedder.encode([heading_text(s) for _, s in cands])
-        c_emb = embedder.encode([concept_text(by_term[t]) for t in terms])
-        best = cosine(c_emb, h_emb).max(axis=1)
-        for t, b in zip(terms, best):
-            if b < attach_threshold:
-                unattached.append(by_term[t])
-        for c in unattached:
-            del placement[c.term]
+    for term, (hpath, score) in scored.items():
+        if mode == "seeded" and score < attach_threshold:
+            unattached.append(by_term[term])
+        else:
+            placement[term] = hpath
 
     term_node: dict[str, str] = {}
 
@@ -62,16 +73,14 @@ def build_graph(root: Section, concepts: list[Concept], embedder: Embedder,
         tree_edges.append((parent_id, nid))
         term_node[c.term] = nid
 
-    depth_of = {p: len(p) - 1 for p, _ in allh}
     for term, hpath in placement.items():
         c = by_term[term]
-        add_concept(c, _heading_id(hpath), "concept", depth_of[hpath] + 1,
-                    "c_" + _sid(*c.section_path, term))
+        add_concept(c, path_id[hpath], "concept", len(hpath),
+                    uniq("c_" + _sid(*c.section_path, term)))
 
-    num_grown = 0
     if mode == "seeded" and unattached:
         for br in grow_branches(unattached, embedder):
-            bid = "g_" + _sid(br.label, br.label)
+            bid = uniq("g_" + _sid(br.label, br.label))
             nodes.append({"id": bid, "label": br.label, "full": br.label,
                           "kind": "grown", "parent": root_id, "depth": 1,
                           "sentence": ""})
@@ -80,8 +89,7 @@ def build_graph(root: Section, concepts: list[Concept], embedder: Embedder,
             for c in br.concepts:
                 if c.term == br.label:
                     continue
-                add_concept(c, bid, "grown", 2, "g_" + _sid(br.label, c.term))
-            num_grown += 1 + sum(c.term != br.label for c in br.concepts)
+                add_concept(c, bid, "grown", 2, uniq("g_" + _sid(br.label, c.term)))
 
     cross_edges = []
     placed = [by_term[t] for t in term_node if t in by_term]
@@ -89,12 +97,13 @@ def build_graph(root: Section, concepts: list[Concept], embedder: Embedder,
         if a in term_node and b in term_node:
             cross_edges.append((term_node[a], term_node[b], w))
 
+    assert len({n["id"] for n in nodes}) == len(nodes), "duplicate node ids"
     meta = {"mode": mode,
             "model": getattr(embedder, "model_name", None),
             "num_nodes": len(nodes),
             "num_edges": len(tree_edges) + len(cross_edges),
-            "num_headings": len(allh),
+            "num_headings": num_headings,
             "num_concepts": sum(n["kind"] == "concept" for n in nodes),
-            "num_grown": num_grown}
+            "num_grown": sum(n["kind"] == "grown" for n in nodes)}
     return {"nodes": nodes, "tree_edges": tree_edges,
             "cross_edges": cross_edges, "meta": meta}
