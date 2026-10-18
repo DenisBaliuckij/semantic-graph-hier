@@ -28,6 +28,17 @@ def heading_text(section: Section) -> str:
     return f"{section.title}: {first}" if first else section.title
 
 
+def center(V: np.ndarray) -> np.ndarray:
+    """Mean-center rows (counters embedding anisotropy); <2 rows unchanged."""
+    V = np.asarray(V, dtype=np.float64)
+    if len(V) < 2:
+        return V
+    return V - V.mean(axis=0, keepdims=True)
+
+
+_center = center  # alias: `center` is also a keyword argument name below
+
+
 def headings(node: Section, path: tuple[str, ...] = ()):
     path = path + (node.title,)
     yield path, node
@@ -36,7 +47,7 @@ def headings(node: Section, path: tuple[str, ...] = ()):
 
 
 def score_attachments(root: Section, concepts: list[Concept], embedder: Embedder,
-                      drop_if_heading: bool = True
+                      drop_if_heading: bool = True, center: bool = True
                       ) -> dict[str, tuple[tuple[str, ...], float]]:
     """Map concept term -> (path of the most similar heading, its cosine).
     Root is excluded unless it is the only heading. Single embedding pass."""
@@ -49,6 +60,9 @@ def score_attachments(root: Section, concepts: list[Concept], embedder: Embedder
         return {}
     h_emb = embedder.encode([heading_text(n) for _, n in cands])
     c_emb = embedder.encode([concept_text(c) for c in kept])
+    if center:  # one combined mean over headings + concepts
+        both = _center(np.vstack([h_emb, c_emb]))
+        h_emb, c_emb = both[:len(h_emb)], both[len(h_emb):]
     sim = cosine(c_emb, h_emb)
     best = sim.argmax(axis=1)
     return {c.term: (cands[int(i)][0], float(sim[k, int(i)]))
@@ -56,15 +70,16 @@ def score_attachments(root: Section, concepts: list[Concept], embedder: Embedder
 
 
 def attach_concepts(root: Section, concepts: list[Concept], embedder: Embedder,
-                    drop_if_heading: bool = True) -> dict[str, tuple[str, ...]]:
+                    drop_if_heading: bool = True, center: bool = True
+                    ) -> dict[str, tuple[str, ...]]:
     """Map concept term -> path of the most similar heading."""
-    return {t: p for t, (p, _) in
-            score_attachments(root, concepts, embedder, drop_if_heading).items()}
+    return {t: p for t, (p, _) in score_attachments(
+        root, concepts, embedder, drop_if_heading, center).items()}
 
 
 def cross_links(concepts: list[Concept], embedder: Embedder,
-                threshold: float = 0.55, max_per_node: int = 3
-                ) -> list[tuple[str, str, float]]:
+                threshold: float = 0.55, max_per_node: int = 3,
+                center: bool = True) -> list[tuple[str, str, float]]:
     """Similarity edges (term_a, term_b, weight) above threshold between
     concepts in different branches (differing section_path), each concept
     limited to max_per_node links."""
@@ -72,6 +87,8 @@ def cross_links(concepts: list[Concept], embedder: Embedder,
     if n < 2:
         return []
     emb = embedder.encode([concept_text(c) for c in concepts])
+    if center:
+        emb = _center(emb)
     sim = cosine(emb, emb)
     cand = []
     for i in range(n):

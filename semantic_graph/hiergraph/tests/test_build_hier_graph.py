@@ -124,9 +124,11 @@ def test_no_second_encode_pass_in_seeded():
 def test_cross_edges_map_to_real_nodes():
     a = Concept("alpha", "sa", ("RC", "position"), 1.0)
     b = Concept("beta", "sb", ("RC", "finiteness"), 1.0)
+    z = Concept("zeta", "sz", ("RC", "position"), 1.0)  # outlier keeps centering non-degenerate
     emb = FakeEmbedder({heading_text(POS): [1, 0], heading_text(FIN): [0, 1],
-                        concept_text(a): [1, 1], concept_text(b): [1, 1.1]})
-    g = build_graph(ROOT, [a, b], emb, mode="strict")
+                        concept_text(a): [1, 1], concept_text(b): [1, 1.1],
+                        concept_text(z): [1, -2]})
+    g = build_graph(ROOT, [a, b, z], emb, mode="strict")
     ids = {n["id"] for n in g["nodes"]}
     assert g["cross_edges"]
     assert all(x in ids and y in ids and w > 0 for x, y, w in g["cross_edges"])
@@ -148,8 +150,10 @@ def test_high_attach_threshold_routes_to_grown():
 def test_cross_cap_zero_and_high_threshold_give_no_cross_edges():
     a = Concept("alpha", "sa", ("RC", "position"), 1.0)
     b = Concept("beta", "sb", ("RC", "finiteness"), 1.0)
+    z = Concept("zeta", "sz", ("RC", "position"), 1.0)  # outlier keeps centering non-degenerate
     emb = FakeEmbedder({heading_text(POS): [1, 0], heading_text(FIN): [0, 1],
-                        concept_text(a): [1, 1], concept_text(b): [1, 1.1]})
-    assert build_graph(ROOT, [a, b], emb, "strict")["cross_edges"]
-    assert build_graph(ROOT, [a, b], emb, "strict", cross_cap=0)["cross_edges"] == []
-    assert build_graph(ROOT, [a, b], emb, "strict", cross_threshold=1.5)["cross_edges"] == []
+                        concept_text(a): [1, 1], concept_text(b): [1, 1.1],
+                        concept_text(z): [1, -2]})
+    assert build_graph(ROOT, [a, b, z], emb, "strict")["cross_edges"]
+    assert build_graph(ROOT, [a, b, z], emb, "strict", cross_cap=0)["cross_edges"] == []
+    assert build_graph(ROOT, [a, b, z], emb, "strict", cross_threshold=1.5)["cross_edges"] == []
