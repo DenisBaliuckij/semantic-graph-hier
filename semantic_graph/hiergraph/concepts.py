@@ -20,7 +20,7 @@ class Concept:
     salience: float
 
 
-def _normalize(phrase: str) -> str:
+def normalize_term(phrase: str) -> str:
     words = re.sub(r"[^\w\s-]", " ", phrase.lower()).split()
     while words and words[0] in _DETERMINERS:
         words.pop(0)
@@ -45,7 +45,7 @@ def extract_concepts(root: Section, phrase_fn, max_per_section: int = 8,
         counts: Counter = Counter()
         sents: dict[str, str] = {}
         for phrase, sentence in phrase_fn(node.body):
-            term = _normalize(phrase)
+            term = normalize_term(phrase)
             if not term or not sentence or not sentence.strip():
                 continue
             counts[term] += 1

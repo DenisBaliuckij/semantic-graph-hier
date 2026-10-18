@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from .concepts import Concept, _normalize
+from .concepts import Concept, normalize_term
 from .embedding import Embedder, cosine
 from .sections import Section
 
@@ -14,6 +14,18 @@ from .sections import Section
 class Branch:
     label: str
     concepts: list[Concept]
+
+
+def concept_text(c: Concept) -> str:
+    """Contextual string a concept is embedded as (term in its sentence)."""
+    return f"{c.term}: {c.sentence}"
+
+
+def heading_text(section: Section) -> str:
+    """Contextual string a heading is embedded as (title + first body sentence)."""
+    body = section.body.strip()
+    first = body.split(". ")[0].strip() if body else ""
+    return f"{section.title}: {first}" if first else section.title
 
 
 def _headings(node: Section, path: tuple[str, ...] = ()):
@@ -29,35 +41,36 @@ def attach_concepts(root: Section, concepts: list[Concept], embedder: Embedder,
     unless it is the only heading)."""
     allh = list(_headings(root))
     cands = allh[1:] or allh
-    titles = {_normalize(n.title) or n.title.lower().strip() for _, n in allh}
+    titles = {normalize_term(n.title) for _, n in allh} - {""}
     kept = [c for c in concepts
-            if not (drop_if_heading and c.term.lower().strip() in titles)]
+            if not (drop_if_heading and normalize_term(c.term) in titles)]
     if not kept:
         return {}
-    h_emb = embedder.encode([n.title for _, n in cands])
-    c_emb = embedder.encode([c.term for c in kept])
+    h_emb = embedder.encode([heading_text(n) for _, n in cands])
+    c_emb = embedder.encode([concept_text(c) for c in kept])
     best = cosine(c_emb, h_emb).argmax(axis=1)
     return {c.term: cands[int(i)][0] for c, i in zip(kept, best)}
 
 
-def cross_links(nodes: list[str], embedder: Embedder, threshold: float = 0.55,
-                max_per_node: int = 3,
-                branch_of: dict[str, tuple[str, ...]] | None = None
+def cross_links(concepts: list[Concept], embedder: Embedder,
+                threshold: float = 0.55, max_per_node: int = 3
                 ) -> list[tuple[str, str, float]]:
-    """Similarity edges above threshold, each node limited to max_per_node.
-    If branch_of is given, pairs sharing the same heading are skipped."""
-    n = len(nodes)
+    """Similarity edges (term_a, term_b, weight) above threshold between
+    concepts in different branches (differing section_path), each concept
+    limited to max_per_node links."""
+    n = len(concepts)
     if n < 2:
         return []
-    sim = cosine(embedder.encode(list(nodes)), embedder.encode(list(nodes)))
+    emb = embedder.encode([concept_text(c) for c in concepts])
+    sim = cosine(emb, emb)
     cand = []
     for i in range(n):
         for j in range(i + 1, n):
             w = float(sim[i, j])
             if w < threshold:
                 continue
-            if branch_of and branch_of.get(nodes[i]) is not None \
-                    and branch_of.get(nodes[i]) == branch_of.get(nodes[j]):
+            pi, pj = concepts[i].section_path, concepts[j].section_path
+            if pi and pi == pj:
                 continue
             cand.append((w, i, j))
     cand.sort(key=lambda t: -t[0])
@@ -67,7 +80,7 @@ def cross_links(nodes: list[str], embedder: Embedder, threshold: float = 0.55,
         if deg[i] < max_per_node and deg[j] < max_per_node:
             deg[i] += 1
             deg[j] += 1
-            out.append((nodes[i], nodes[j], w))
+            out.append((concepts[i].term, concepts[j].term, w))
     return out
 
 
@@ -78,7 +91,7 @@ def grow_branches(unattached: list[Concept], embedder: Embedder,
     n = len(unattached)
     if n < max(min_cluster, 2):
         return []
-    emb = embedder.encode([c.term for c in unattached])
+    emb = embedder.encode([concept_text(c) for c in unattached])
     sim = cosine(emb, emb)
     np.fill_diagonal(sim, -np.inf)
     g = nx.Graph()
