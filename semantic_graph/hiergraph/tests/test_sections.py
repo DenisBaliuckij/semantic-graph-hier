@@ -191,3 +191,50 @@ def test_number_join_not_applied_to_example_prose(tmp_path):
     root = extract_sections(str(pdf))
     assert [c.title for c in root.children] == ["Types"]
     assert root.children[0].children == []
+
+
+def test_email_line_not_heading(tmp_path):
+    pdf = make_pdf(tmp_path/"r.pdf", [
+        ("1 Types", 10, True), (BODY, 10, False),
+        ("peerat.l_s19@vistec.ac.th", 10, True), (BODY, 10, False),
+    ])
+    root = extract_sections(str(pdf))
+    assert [c.title for c in root.children] == ["Types"]
+    assert root.children[0].children == []
+
+
+def test_run_in_bold_lead_split_from_prose(tmp_path):
+    pdf = make_pdf(tmp_path/"s.pdf", [
+        ("Paper title", 18, True),
+        ("Abstract", 14, True), (BODY, 10, False),
+        ("Overview. We first fine-tune the model on data.", 10, True),
+        (BODY, 10, False),
+        ("Setup . We used the Wikipedia data for training.", 10, True),
+    ])
+    root = extract_sections(str(pdf))
+    assert root.children[0].title == "Abstract"
+    kids = root.children[0].children
+    assert [k.title for k in kids] == ["Overview", "Setup"]
+    assert kids[0].body.startswith("We first fine-tune the model on data.")
+    assert "Wikipedia" in kids[1].body
+
+
+def test_bare_tokens_not_headings(tmp_path):
+    pdf = make_pdf(tmp_path/"t.pdf", [
+        ("1 Types", 10, True), (BODY, 10, False),
+        ("2.2", 10, True), ("A", 10, True), ("IV", 10, True), (BODY, 10, False),
+    ])
+    root = extract_sections(str(pdf))
+    assert [c.title for c in root.children] == ["Types"]
+    assert root.children[0].children == []
+
+
+def test_plain_multiword_heading_unaffected(tmp_path):
+    pdf = make_pdf(tmp_path/"u.pdf", [
+        ("Paper title", 18, True),
+        ("Bootstrapping Mention Detection", 14, True), (BODY, 10, False),
+        ("Entity Typing Score", 10, True), (BODY, 10, False),
+    ])
+    root = extract_sections(str(pdf))
+    assert root.children[0].title == "Bootstrapping Mention Detection"
+    assert root.children[0].children[0].title == "Entity Typing Score"

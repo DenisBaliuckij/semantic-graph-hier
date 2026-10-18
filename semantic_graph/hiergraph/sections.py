@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import fitz
@@ -146,6 +146,29 @@ def _prose_like(text: str) -> bool:
     return bool(re.search(r"[,;:]", body) or CITATION_RE.search(t))
 
 
+EMAIL_URL_RE = re.compile(
+    r"\S+@\S+|://|www\.|[\w-]+(?:\.[\w-]+)*\.(?:com|org|edu|net|gov|io|ac\.[a-z]{2})")
+RUN_IN_RE = re.compile(r"^(.{1,80}?)\s*\.\s+(\S.*)$")
+ROMAN_RE = re.compile(r"^[IVXLCDM]+$")
+
+
+def _bare_token(title: str) -> bool:
+    t = title.strip().rstrip(".")
+    return (not t or bool(BARE_NUM_RE.match(t)) or (len(t) == 1 and t.isalpha())
+            or bool(ROMAN_RE.match(t)))
+
+
+def _split_run_in(text: str) -> tuple[str, str] | None:
+    """'Overview . We first ...' -> ('Overview', 'We first ...') or None."""
+    m = RUN_IN_RE.match(text)
+    if not m:
+        return None
+    lead, rest = m.group(1).strip(), m.group(2).strip()
+    if BARE_NUM_RE.match(lead) or len(rest.split()) < 3:
+        return None
+    return lead, rest
+
+
 def _is_italic_heading(ln: _Line) -> bool:
     t = ln.text.strip()
     if not (ln.italic and 0 < len(t.split()) <= 8 and len(t) <= 80):
@@ -173,7 +196,8 @@ def _join(parts: list[str]) -> str:
 
 
 def _build(lines: list[_Line], heads: dict[int, tuple[int, str | None, str]],
-           root_title: str, skip: set[int]) -> Section:
+           root_title: str, skip: set[int],
+           extra: dict[int, str] | None = None) -> Section:
     """heads: line index -> (depth, number, title)."""
     root = Section(root_title, 0, None, "")
     stack = [root]
@@ -196,6 +220,8 @@ def _build(lines: list[_Line], heads: dict[int, tuple[int, str | None, str]],
                 sec = Section(title, d, num, "")
                 last_struct = sec
             _attach(root, stack, sec)
+            if extra and i in extra:
+                buf.append(extra[i])
         else:
             buf.append(ln.text)
     flush()
@@ -248,28 +274,46 @@ def _from_fonts(lines: list[_Line], title: str) -> Section | None:
     offset = len(big)
 
     heads: dict[int, tuple[int, str | None, str]] = {}
+    extra: dict[int, str] = {}
     for i, ln in enumerate(lines):
-        if i in skip or len(ln.text) > MAX_HEADING_LEN:
+        if i in skip or EMAIL_URL_RE.search(ln.text):
+            continue
+        if ln.bold or ln.size in tier:  # possible run-in heading glued to prose
+            ri = _split_run_in(ln.text)
+            if ri is not None:
+                lead, rest = ri
+                if len(lead.split()) > 8 or _prose_like(lead):
+                    continue
+                ln = replace(ln, text=lead)
+                extra[i] = rest
+        if len(ln.text) > MAX_HEADING_LEN:
             continue
         if _prose_like(ln.text):
+            extra.pop(i, None)
             continue
         if ln.size < body_size:  # footnotes / small print are never headings
+            extra.pop(i, None)
             continue
         larger = ln.size in tier
         numbered = _is_numbered_heading(
             ln.text, strict=not (larger or ln.bold or ln.joined))
         num, rest = _split_number(ln.text) if numbered else (None, ln.text)
+        cand = None
         if larger:
-            heads[i] = (tier[ln.size], num, rest)
+            cand = (tier[ln.size], num, rest)
         elif numbered:
-            heads[i] = (offset + num.count(".") + 1, num, rest)
+            cand = (offset + num.count(".") + 1, num, rest)
         elif ln.bold and ln.size == body_size and not ln.text.rstrip().endswith((".", ",", ";")):
-            heads[i] = (offset + 1, None, ln.text)
+            cand = (offset + 1, None, ln.text)
         elif _is_italic_heading(ln):
-            heads[i] = (-1, None, ln.text.strip())
+            cand = (-1, None, ln.text.strip())
+        if cand is not None and not _bare_token(cand[2]):
+            heads[i] = cand
+        else:
+            extra.pop(i, None)
     if not heads:
         return None
-    return _build(lines, heads, root_title, skip)
+    return _build(lines, heads, root_title, skip, extra)
 
 
 def extract_sections(pdf_path: str) -> Section:
