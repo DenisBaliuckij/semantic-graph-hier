@@ -16,7 +16,7 @@ CSS = """
 --c-heading:#2a78d6;--c-concept:#eb6834;--c-grown:#1baf7a;--edge:#c3c2b7}
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;
 --surface-1:#1a1a19;--page:#0d0d0d;--text-primary:#fff;--text-secondary:#c3c2b7;
---border:rgba(255,255,255,.10);--accent:#3987e5;--c-heading:#3987e5;--c-concept:#d95926;
+--border:rgba(255,255,255,.10);--muted:#b5b3aa;--accent:#3987e5;--c-heading:#3987e5;--c-concept:#d95926;
 --c-grown:#199e70;--edge:#45443f}}
 *{box-sizing:border-box}
 body{margin:0;background:var(--page);color:var(--text-primary);
