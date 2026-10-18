@@ -43,3 +43,17 @@ def test_empty_sentence_never_yields_empty_concept_sentence():
     cs = extract_concepts(root, stub, min_salience=0.0)
     assert {c.term for c in cs} == {"movement"}
     assert all(c.sentence.strip() for c in cs)
+
+
+def test_academic_stopwords_dropped_target_terms_kept():
+    from hiergraph.concepts import ACADEMIC_STOPWORDS
+    root = Section("RC", 0, None, "", [Section("S", 1, None,
+        "example islands. example islands.", [])])
+    stub = lambda t: [(p, s) for s in t.split(". ") if s
+                      for p in ("example", "islands") if p in s.lower()]
+    terms = {c.term for c in extract_concepts(root, stub, min_salience=0.0)}
+    assert "example" not in terms and "islands" in terms
+    targets = {"islands", "movement", "omission", "external", "internal", "free",
+               "reduced", "nominalized", "marking", "processes", "position",
+               "finiteness", "constraints", "accessibility", "embedded", "adjoined"}
+    assert not (targets & ACADEMIC_STOPWORDS)

@@ -137,3 +137,19 @@ def test_meta_model():
         model_name = "fake-model"
     assert build_graph(ROOT, [], Named(EMB.table), "strict")["meta"]["model"] == "fake-model"
     assert build_graph(ROOT, [], EMB, "strict")["meta"]["model"] is None
+
+
+def test_high_attach_threshold_routes_to_grown():
+    lo = build_graph(ROOT, CONCEPTS, EMB, mode="seeded", attach_threshold=0.15)
+    hi = build_graph(ROOT, CONCEPTS, EMB, mode="seeded", attach_threshold=1.01)
+    assert sum(n["kind"] == "grown" for n in hi["nodes"]) >         sum(n["kind"] == "grown" for n in lo["nodes"])
+
+
+def test_cross_cap_zero_and_high_threshold_give_no_cross_edges():
+    a = Concept("alpha", "sa", ("RC", "position"), 1.0)
+    b = Concept("beta", "sb", ("RC", "finiteness"), 1.0)
+    emb = FakeEmbedder({heading_text(POS): [1, 0], heading_text(FIN): [0, 1],
+                        concept_text(a): [1, 1], concept_text(b): [1, 1.1]})
+    assert build_graph(ROOT, [a, b], emb, "strict")["cross_edges"]
+    assert build_graph(ROOT, [a, b], emb, "strict", cross_cap=0)["cross_edges"] == []
+    assert build_graph(ROOT, [a, b], emb, "strict", cross_threshold=1.5)["cross_edges"] == []

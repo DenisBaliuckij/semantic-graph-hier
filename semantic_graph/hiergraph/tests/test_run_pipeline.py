@@ -1,6 +1,8 @@
 import json
 from pathlib import Path
 
+import pytest
+
 from hiergraph import run_pipeline
 from hiergraph.run_pipeline import run_article, select_embedder
 from hiergraph.tests.fixtures import FakeEmbedder, make_pdf
@@ -37,17 +39,52 @@ def test_run_article_writes_all_outputs(tmp_path):
     assert g["meta"]["mode"] == "strict"
 
 
-def test_model_load_failure_falls_back(monkeypatch):
-    calls = []
-
+def _fake_load_failing_c(calls):
     def fake_load(path):
         calls.append(path)
         if path.endswith("embed_en_c_llm"):
             raise RuntimeError("no such model")
         return "EMB"
+    return fake_load
 
-    monkeypatch.setattr(run_pipeline, "load_embedder", fake_load)
-    emb, chosen_model = select_embedder(None)
+
+def test_model_load_failure_raises_by_default(monkeypatch):
+    calls = []
+    monkeypatch.setattr(run_pipeline, "load_embedder", _fake_load_failing_c(calls))
+    with pytest.raises(RuntimeError):
+        select_embedder(None)
+    assert calls == [run_pipeline.BRANCH_C_MODEL]
+
+
+def test_model_load_failure_falls_back_when_allowed(monkeypatch):
+    calls = []
+    monkeypatch.setattr(run_pipeline, "load_embedder", _fake_load_failing_c(calls))
+    emb, chosen_model = select_embedder(None, allow_fallback=True)
     assert emb == "EMB"
+    assert chosen_model == run_pipeline.FALLBACK_MODEL
     assert chosen_model.endswith("simcse_en")
     assert len(calls) == 2
+
+
+def test_run_article_records_model_name(tmp_path):
+    pdf = make_pdf(tmp_path / "Andrews.pdf", BLOCKS)
+    out = run_article(str(pdf), str(tmp_path / "o"), FakeEmbedder(VECS),
+                      stub_phrase_fn, model_name="X")
+    for key in ("strict_json", "seeded_json"):
+        g = json.loads(Path(out[key]).read_text(encoding="utf-8"))
+        assert g["meta"]["model"] == "X"
+
+
+def test_run_article_forwards_thresholds(tmp_path, monkeypatch):
+    seen = []
+    real = run_pipeline.build_graph
+
+    def spy(*a, **kw):
+        seen.append(kw)
+        return real(*a, **kw)
+    monkeypatch.setattr(run_pipeline, "build_graph", spy)
+    pdf = make_pdf(tmp_path / "Andrews.pdf", BLOCKS)
+    run_article(str(pdf), str(tmp_path / "o"), FakeEmbedder(VECS), stub_phrase_fn,
+                attach_threshold=0.7, cross_threshold=0.9, cross_cap=1)
+    assert all(k["attach_threshold"] == 0.7 and k["cross_threshold"] == 0.9
+               and k["cross_cap"] == 1 for k in seen) and len(seen) == 2

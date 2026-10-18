@@ -18,7 +18,8 @@ def _heading_id(path: tuple[str, ...]) -> str:
 
 
 def build_graph(root: Section, concepts: list[Concept], embedder: Embedder,
-                mode: str, attach_threshold: float = 0.15) -> dict:
+                mode: str, attach_threshold: float = 0.15,
+                cross_threshold: float = 0.55, cross_cap: int = 3) -> dict:
     if mode not in ("strict", "seeded"):
         raise ValueError(f"mode must be 'strict' or 'seeded', got {mode!r}")
     nodes: list[dict] = []
@@ -93,7 +94,8 @@ def build_graph(root: Section, concepts: list[Concept], embedder: Embedder,
 
     cross_edges = []
     placed = [by_term[t] for t in term_node if t in by_term]
-    for a, b, w in cross_links(placed, embedder):
+    for a, b, w in cross_links(placed, embedder, threshold=cross_threshold,
+                            max_per_node=cross_cap):
         if a in term_node and b in term_node:
             cross_edges.append((term_node[a], term_node[b], w))
 

@@ -32,4 +32,6 @@ class STEmbedder:
 
 def load_embedder(model_path: str) -> Embedder:
     from sentence_transformers import SentenceTransformer  # lazy import
-    return STEmbedder(SentenceTransformer(model_path))
+    emb = STEmbedder(SentenceTransformer(model_path))
+    emb.model_name = model_path
+    return emb

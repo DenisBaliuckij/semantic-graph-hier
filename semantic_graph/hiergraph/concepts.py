@@ -12,6 +12,13 @@ _DETERMINERS = {"the", "a", "an", "this", "that", "these", "those", "its",
                 "each", "every", "such"}
 
 
+# Generic academic boilerplate; only dropped when it is the whole term.
+ACADEMIC_STOPWORDS = frozenset({
+    "example", "examples", "chapter", "section", "sections", "table", "figure",
+    "figures", "page", "pages", "eg", "ie", "cf", "etc", "al", "et", "paper",
+    "study", "approach", "following", "above", "below"})
+
+
 @dataclass
 class Concept:
     term: str
@@ -46,7 +53,7 @@ def extract_concepts(root: Section, phrase_fn, max_per_section: int = 8,
         sents: dict[str, str] = {}
         for phrase, sentence in phrase_fn(node.body):
             term = normalize_term(phrase)
-            if not term or not sentence or not sentence.strip():
+            if not term or term in ACADEMIC_STOPWORDS or not sentence or not sentence.strip():
                 continue
             counts[term] += 1
             sents.setdefault(term, sentence)
