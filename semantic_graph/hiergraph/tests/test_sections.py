@@ -238,3 +238,50 @@ def test_plain_multiword_heading_unaffected(tmp_path):
     root = extract_sections(str(pdf))
     assert root.children[0].title == "Bootstrapping Mention Detection"
     assert root.children[0].children[0].title == "Entity Typing Score"
+
+
+def test_bare_chapter_number_not_node_or_root_title(tmp_path):
+    pdf = make_pdf(tmp_path/"v.pdf", [
+        ("4", 20, True), ("Relative clauses", 14, True), (BODY, 10, False),
+        ("Marking", 12, True), (BODY, 10, False),
+    ])
+    root = extract_sections(str(pdf))
+
+    def titles(n):
+        return [n.title] + [t for c in n.children for t in titles(c)]
+    assert "4" not in titles(root)
+    assert root.title != "4"
+    assert "Relative clauses" in titles(root) and "Marking" in titles(root)
+
+
+def test_appendix_labels_dropped(tmp_path):
+    pdf = make_pdf(tmp_path/"w.pdf", [
+        ("1 Types", 10, True), (BODY, 10, False),
+        ("A.1", 10, True), (BODY, 10, False), ("A.2", 10, True), (BODY, 10, False),
+    ])
+    root = extract_sections(str(pdf))
+    assert [c.title for c in root.children] == ["Types"]
+    assert root.children[0].children == []
+
+
+def test_run_in_with_stray_fragment(tmp_path):
+    pdf = make_pdf(tmp_path/"x.pdf", [
+        ("Paper title", 18, True), ("Abstract", 14, True), (BODY, 10, False),
+        ("Foo bar baz . It is noteworthy that this holds in general.", 10, True),
+        (BODY, 10, False),
+        ("Unlabelled entity mentions in MEL datasets . It", 10, True), (BODY, 10, False),
+    ])
+    root = extract_sections(str(pdf))
+    kids = root.children[0].children
+    assert [k.title for k in kids] == ["Foo bar baz", "Unlabelled entity mentions in MEL datasets"]
+
+
+def test_page0_affiliation_dropped_later_page_kept(tmp_path):
+    pages = [
+        [("Paper title", 18, True), ("Amazon", 10, True), ("Abstract", 14, True), (BODY, 10, False)],
+        [("Marking", 10, False, True), (BODY, 10, False)],
+    ]
+    pdf = make_pdf_pages(tmp_path/"y.pdf", pages)
+    root = extract_sections(str(pdf))
+    assert [c.title for c in root.children] == ["Abstract"]
+    assert root.children[0].children[0].title == "Marking"

@@ -150,12 +150,13 @@ EMAIL_URL_RE = re.compile(
     r"\S+@\S+|://|www\.|[\w-]+(?:\.[\w-]+)*\.(?:com|org|edu|net|gov|io|ac\.[a-z]{2})")
 RUN_IN_RE = re.compile(r"^(.{1,80}?)\s*\.\s+(\S.*)$")
 ROMAN_RE = re.compile(r"^[IVXLCDM]+$")
+APPENDIX_LABEL_RE = re.compile(r"^[A-Za-z]\.?(\d+)?(\.\d+)*$")
 
 
 def _bare_token(title: str) -> bool:
     t = title.strip().rstrip(".")
     return (not t or bool(BARE_NUM_RE.match(t)) or (len(t) == 1 and t.isalpha())
-            or bool(ROMAN_RE.match(t)))
+            or bool(ROMAN_RE.match(t)) or bool(APPENDIX_LABEL_RE.match(t)))
 
 
 def _split_run_in(text: str) -> tuple[str, str] | None:
@@ -164,7 +165,11 @@ def _split_run_in(text: str) -> tuple[str, str] | None:
     if not m:
         return None
     lead, rest = m.group(1).strip(), m.group(2).strip()
-    if BARE_NUM_RE.match(lead) or len(rest.split()) < 3:
+    if BARE_NUM_RE.match(lead):
+        return None
+    # short remainder (e.g. a stray " . It" fragment) is fine for a title-like
+    # lead of >=3 words; very short leads need real trailing prose ("Fig. 3.").
+    if len(rest.split()) < 3 and len(lead.split()) < 3:
         return None
     return lead, rest
 
@@ -263,7 +268,10 @@ def _from_fonts(lines: list[_Line], title: str) -> Section | None:
     # or when the largest tier appears exactly once.
     if big:
         top = [i for i, ln in enumerate(lines) if ln.size == big[0]]
-        if len(top) == 1 and (len(big) > 1 or not _is_numbered_heading(lines[top[0]].text)):
+        if all(_bare_token(lines[i].text) for i in top):
+            skip.update(top)  # chapter/volume numbers: dropped, never a title
+            big = big[1:]
+        elif len(top) == 1 and (len(big) > 1 or not _is_numbered_heading(lines[top[0]].text)):
             skip.add(top[0])
             root_title = lines[top[0]].text
             big = big[1:]
@@ -311,6 +319,16 @@ def _from_fonts(lines: list[_Line], title: str) -> Section | None:
             heads[i] = cand
         else:
             extra.pop(i, None)
+    # Title-page furniture (authors / affiliations): on page 0 only, short
+    # candidates before the first Abstract/Introduction heading.
+    anchors = [i for i, (d, num, t) in heads.items()
+               if _norm(t) in ("abstract", "introduction")]
+    if anchors:
+        first = min(anchors)
+        for i in [i for i in heads if i < first and lines[i].page == 0
+                  and len(heads[i][2].split()) <= 3]:
+            del heads[i]
+            extra.pop(i, None)
     if not heads:
         return None
     return _build(lines, heads, root_title, skip, extra)
@@ -321,7 +339,8 @@ def extract_sections(pdf_path: str) -> Section:
     try:
         lines = _join_numbers(_drop_furniture(_lines(doc)))
         meta_title = (doc.metadata or {}).get("title") or ""
-        fallback_title = meta_title.strip() or (lines[0].text if lines else Path(pdf_path).stem)
+        first_real = next((ln.text for ln in lines if not _bare_token(ln.text)), None)
+        fallback_title = meta_title.strip() or first_real or Path(pdf_path).stem
         toc = doc.get_toc()
         if toc:
             root = _from_toc(doc, lines, toc, fallback_title)
